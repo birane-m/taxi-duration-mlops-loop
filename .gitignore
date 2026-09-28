@@ -1,0 +1,46 @@
+# Données téléchargées et sorties locales (le manifeste et les rapports restent versionnés)
+data/raw/
+data/processed/
+models/
+predictions/
+mlruns/
+mlartifacts/
+*.parquet
+# Échantillon figé utilisé par les tests et l'intégration continue
+!tests/fixtures/*.parquet
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Environnement virtuel et variables locales
+.venv/
+venv/
+.env
+.envrc
+
+# Tests, couverture et outils
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Éditeurs et système
+.vscode/
+.idea/
+.DS_Store
+*~
+
+# Fichiers temporaires et archives locales
+*.log
+*.zip
+.dual-graph/
