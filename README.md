@@ -1,57 +1,61 @@
-# Taxis new-yorkais : prédire la durée des courses et maintenir le modèle en production
+# Une boucle MLOps qui se répare seule : la durée des taxis new-yorkais en 2020
 
-Projet de MLOps consacré aux courses des **taxis jaunes de New York**, à partir
-des données publiques de la TLC de **janvier à juillet 2020**.
+[![CI](https://github.com/birane-m/taxi-duration-mlops-loop/actions/workflows/ci.yml/badge.svg)](https://github.com/birane-m/taxi-duration-mlops-loop/actions/workflows/ci.yml)
 
-L'objectif est d'estimer la durée d'une course au moment de la prise en charge,
-puis de faire vivre ce modèle comme en production : le servir par une API,
-mesurer son erreur mois après mois, le réentraîner lorsqu'il se dégrade et
-promouvoir automatiquement le nouveau modèle s'il fait mieux.
+Un modèle estime la durée d'une course de taxi jaune à New York au moment de la
+prise en charge. Autour de lui, une plateforme locale le sert, mesure son erreur
+chaque mois, détecte sa dégradation et le remplace sans intervention humaine.
+Le choc de la crise sanitaire, en avril 2020, sert de test grandeur nature.
 
-Tout tourne en local et sans coût (kind et Docker Compose). GitHub Actions
-assure l'intégration continue.
+## En bref
+
+| Indicateur | Valeur |
+| --- | --- |
+| Erreur moyenne sur les mois sains | **3,1 à 3,3 minutes**, environ 18 % de moins que la médiane par trajet |
+| Dégradation en avril 2020 | Erreur multipliée par 1,38 par rapport à la validation |
+| Réentraînements automatiques | 2 (avril et juillet), les deux promus |
+| Gain du nouveau modèle en avril | 4,49 → 3,09 minutes sur des jours qu'aucun modèle n'avait vus |
+| Coût d'exécution | Nul : tout tourne en local (kind et Docker Compose) |
+| Contrôles en intégration continue | 5 étapes, dont un modèle qui doit battre la référence pour être publié |
 
 ![Erreur absolue moyenne par mois](reports/mae_by_month.png)
 
-## Question étudiée
+## Démarrage rapide
 
-**Peut-on estimer la durée d'une course de taxi au moment de la prise en charge,
-et garder cette estimation fiable lorsque les conditions de circulation changent
-brutalement ?**
+```bash
+git clone https://github.com/birane-m/taxi-duration-mlops-loop.git
+cd taxi-duration-mlops-loop
+make install            # environnement Python verrouillé (uv)
+make data train replay  # boucle complète sur la machine, sans cluster
+```
 
-Une observation correspond à **une course**. La cible est la durée en minutes,
-calculée entre l'heure de prise en charge et l'heure de dépose. Seules les courses
-plausibles sont conservées :
+Pour la version avec Kubernetes, Prometheus et Grafana, voir
+[Installation et exploitation](#installation-et-exploitation).
 
-| Règle | Valeur retenue |
+## Le problème
+
+> **Peut-on estimer la durée d'une course au moment où le passager monte, et
+> garder cette estimation fiable quand la circulation change brutalement ?**
+
+Une observation est **une course**. La cible est sa durée en minutes, entre la
+prise en charge et la dépose.
+
+| Ce que le modèle peut utiliser | Ce qui lui est interdit |
 | --- | --- |
-| Durée | Entre 1 et 180 minutes |
-| Zones de départ et d'arrivée | Identifiants TLC connus, de 1 à 263 |
-| Date de prise en charge | Comprise dans le mois étudié |
+| Zones de départ et d'arrivée | Distance mesurée par le taximètre |
+| Heure, jour de la semaine, fin de semaine | Montant de la course (tarif et total payé) |
+| Distance entre les centres des deux zones | Heure de dépose |
 
-Le modèle ne doit utiliser que ce qui est connu au moment de l'appel : les zones
-de départ et d'arrivée, l'heure, le jour de la semaine et la distance entre les
-centres des deux zones. La distance du taximètre et le montant de la course ne
-sont connus qu'à l'arrivée ; ils sont donc interdits comme variables
+Tout ce qui n'est connu qu'à l'arrivée est exclu, et un test fait échouer
+l'intégration continue si l'une de ces colonnes devient une variable
 ([ADR 0005](docs/adr/0005-leak-free-features.md)).
 
-## Démarche
+Les courses retenues durent de 1 à 180 minutes, relient deux zones TLC connues
+(1 à 263) et commencent dans le mois étudié. Le modèle apprend sur **janvier
+2020** ; **février à juillet** sont ensuite rejoués comme du trafic de production,
+avec les durées réelles jointes après coup, comme des étiquettes qui arrivent en retard.
 
-Le premier semestre 2020 offre une expérience naturelle : la crise sanitaire de
-mars-avril modifie profondément la circulation à New York. Le projet s'en sert
-pour vérifier qu'une plateforme détecte seule la dégradation du modèle et s'en remet.
-
-| Période | Utilisation |
-| --- | --- |
-| Janvier 2020 | Apprentissage du premier modèle en service (le « champion », version 1) |
-| Février à juillet 2020 | Rejeu mois par mois, comme s'il s'agissait du trafic de production |
-
-Les durées réelles sont jointes aux prédictions après coup, comme des étiquettes
-qui arrivent en retard en production. Pour chaque mois rejoué, la plateforme
-compare l'erreur du modèle à celle d'une **référence simple** : la durée médiane
-observée pour le même trajet (zone de départ, zone d'arrivée, heure).
-
-La boucle se déroule en cinq étapes :
+## La plateforme
 
 ```mermaid
 flowchart LR
@@ -66,95 +70,109 @@ flowchart LR
     P --> G["Grafana"]
 ```
 
-1. **Servir** : l'API sert le modèle désigné par l'alias MLflow `champion` et
-   vérifie cet alias toutes les 30 secondes. Une promotion est donc prise en
-   compte sans redéploiement.
-2. **Observer** : le rejeu envoie les courses du mois à l'API, joint les durées
-   réelles par `request_id`, puis transmet au moniteur l'erreur du modèle, celle
-   de la référence et la dérive des données mesurée avec Evidently.
-3. **Alerter** : une règle Prometheus déclenche `ModelMaeDegraded` lorsque
-   l'erreur dépasse de plus de 15 % l'erreur de validation du modèle.
-4. **Réentraîner** : Alertmanager appelle le moniteur, qui crée un Job Kubernetes.
-   Un délai minimal entre deux réentraînements et un contrôle des Jobs en cours
-   évitent qu'une même alerte en lance deux.
-5. **Décider** : le nouveau modèle (« challenger ») apprend sur janvier et sur les
-   75 premiers pour cent des jours du mois dégradé. Les deux modèles sont ensuite
-   comparés sur les jours restants, qu'aucun n'a vus. Le challenger n'est promu que
-   s'il réduit l'erreur d'au moins 2 %.
+| Étape | Ce qui se passe | Garde-fou |
+| --- | --- | --- |
+| Servir | L'API sert le modèle désigné par l'alias MLflow `champion` et vérifie l'alias toutes les 30 s | Une promotion est prise en compte sans redéploiement |
+| Observer | Le rejeu joint les durées réelles par `request_id` et envoie au moniteur l'erreur du modèle, celle de la référence et la dérive Evidently | La référence est la durée médiane par trajet et par heure |
+| Alerter | Prometheus déclenche `ModelMaeDegraded` si l'erreur dépasse 1,15 fois l'erreur de validation | Une alerte par mois rejoué |
+| Réentraîner | Alertmanager appelle le moniteur, qui crée un Job Kubernetes | Délai minimal entre deux Jobs et contrôle des Jobs actifs |
+| Décider | Le challenger apprend sur janvier et les 75 premiers pour cent des jours du mois dégradé, puis affronte le champion sur les jours restants | Promotion seulement si l'erreur baisse d'au moins 2 % |
 
-## Organisation du projet
+Le détail des composants et de leur code est dans [l'architecture](docs/architecture.md).
 
-| Emplacement | Contenu |
+## Le rejeu de 2020
+
+Chaque mois est rejoué sur 300 000 courses tirées au hasard (230 851 en avril,
+toutes les courses valides du mois). L'erreur de validation du champion v1, sur la
+fin de janvier, vaut **3,28 minutes**.
+
+| Mois | Modèle servi | MAE (min) | MAE de la référence | Part de variables en dérive | Réaction de la plateforme |
+| --- | --- | --- | --- | --- | --- |
+| 2020-02 | v1 | 3,13 | 3,82 | 0,00 | Aucune, modèle sain |
+| 2020-03 | v1 | 3,25 | 3,99 | 0,00 | Aucune, modèle sain |
+| **2020-04** | v1 | **4,51** | 5,18 | 0,67 | **Alerte, réentraînement, v2 promue** (jours inédits : 4,49 → 3,09) |
+| 2020-05 | v2 | 3,32 | 5,74 | 0,83 | Rétablissement |
+| 2020-06 | v2 | 3,55 | 5,22 | 0,83 | Aucune (rapport de 1,1498, juste sous le seuil) |
+| **2020-07** | v2 | **3,62** | 5,03 | 0,33 | **Alerte, réentraînement, v3 promue** (jours inédits : 3,63 → 3,04) |
+
+MAE : erreur absolue moyenne, plus faible est meilleure.
+
+**Ce qu'on en retient.** Avant la crise, le modèle bat la référence d'environ 18 %.
+En avril, son erreur dépasse de 38 % sa valeur de validation : la plateforme le
+détecte, entraîne un challenger dans Kubernetes et le promeut seule. En mai, la v2
+se trompe 42 % de moins que la médiane par trajet, restée figée sur janvier.
+
+**Pourquoi l'erreur et pas la dérive.** La dérive reste forte de mai à juin alors que
+l'erreur est redevenue acceptable : s'y fier aurait lancé des réentraînements
+inutiles. Le déclencheur est donc l'erreur elle-même, mesurable puisque les durées
+réelles existent ; la dérive sert au diagnostic
+([ADR 0002](docs/adr/0002-retrain-trigger-on-mae-not-drift.md)).
+
+![Tableau de bord Grafana](docs/grafana-mae-drift.png)
+
+*Chaque bloc est un rejeu. Quand la courbe verte (erreur du champion) franchit les
+pointillés (1,15 × erreur de référence), `ModelMaeDegraded` se déclenche ; après une
+promotion, la référence (en jaune) prend l'erreur de validation du nouveau champion.*
+
+Détail par mois : [reports/replay.md](reports/replay.md) · rapports Evidently :
+[reports/drift/](reports/drift/) · décisions de promotion :
+[reports/promotions.jsonl](reports/promotions.jsonl) ·
+[guide des résultats](reports/README.md).
+
+## Qualité et garde-fous
+
+| Garde-fou | Mise en œuvre |
 | --- | --- |
-| `src/nyc_taxi/` | Données, variables, référence, modèle, registre, dérive, boucle de rejeu et ligne de commande |
-| `src/nyc_taxi/api/` | API de prédiction FastAPI, métriques Prometheus et rechargement à chaud du modèle |
-| `src/nyc_taxi/monitor/` | Réception des évaluations, métriques du modèle et webhook qui lance les réentraînements |
-| `src/nyc_taxi/resources/` | Centres des 263 zones TLC, calculés une fois à partir du fichier de formes officiel |
-| `tests/` | Tests unitaires et d'intégration, sur un échantillon synthétique figé |
-| `infra/` | Cluster kind, manifestes Kustomize, valeurs Helm, tableau de bord Grafana et image MLflow |
-| `scripts/` | Installation des outils, registre local, adresses MLflow et test de fumée |
-| `data/manifest.json` | Adresse, taille et empreinte SHA-256 de chaque fichier TLC téléchargé |
-| `reports/` | Résultats du dernier rejeu : tableau, historique, promotions, graphique et rapports de dérive |
-| `docs/` | Cahier des charges, organisation, architecture, procédures d'exploitation, objectifs de service et décisions |
-| `pyproject.toml`, `uv.lock` | Dépendances du projet et versions exactes verrouillées |
-| `Makefile` | Toutes les commandes du projet, de l'installation au rejeu |
-| `Dockerfile`, `docker-compose.yml` | Image unique de l'API, du moniteur et du Job ; MLflow avec PostgreSQL |
+| Aucune fuite d'information | Liste `FORBIDDEN` dans `features.py`, vérifiée par `tests/test_features.py` |
+| Une seule définition des variables | `build_features` sert à l'apprentissage, au rejeu et à l'API |
+| Le modèle doit battre la référence | Étape `model-gate` : sinon, aucune image n'est construite |
+| Données traçables | Adresse, taille et empreinte SHA-256 de chaque fichier dans [data/manifest.json](data/manifest.json) |
+| Environnement reproductible | Versions exactes dans `uv.lock`, partagées par la machine, la CI et l'image |
+| Retour arrière possible | Les versions MLflow ne changent jamais ; revenir en arrière revient à déplacer un alias ([procédure](docs/runbook.md#revenir-à-un-modèle-précédent)) |
 
-Voir aussi [l'organisation détaillée](docs/organisation.md),
-[le cahier des charges](docs/cahier_des_charges.md),
-[le guide des données](data/README.md) et [le guide des résultats](reports/README.md).
+L'intégration continue (`.github/workflows/ci.yml`) enchaîne cinq étapes :
 
-## Installation
+| Étape | Rôle |
+| --- | --- |
+| `lint` | Style et formatage avec ruff |
+| `test` | pytest avec rapport de couverture |
+| `model-gate` | Entraînement sur un échantillon figé ; échec si le modèle ne bat pas la référence |
+| `docker` | Construction de l'image, publiée sur `ghcr.io/<propriétaire>/taxi-duration-mlops-loop` lors d'un push sur `main` |
+| `kind-smoke` | Déploiement sur un cluster kind jetable et appels à `/health`, `/predict` et `/metrics` |
 
-Prérequis : **Git, GNU Make et [uv](https://docs.astral.sh/uv/)** pour la partie
-Python. Pour la plateforme complète, il faut aussi **Docker, kind, kubectl et
-Helm**, ainsi qu'environ **8 Go de mémoire libre**. Les commandes ci-dessous sont
-prévues pour Linux.
+## Décisions d'architecture
 
-Cloner le dépôt, entrer dans le dossier du projet, puis installer l'environnement :
+| Décision | En une phrase |
+| --- | --- |
+| [ADR 0001](docs/adr/0001-local-first-platform.md) | Tout tourne en local pour un coût nul et une reproduction sans compte cloud |
+| [ADR 0002](docs/adr/0002-retrain-trigger-on-mae-not-drift.md) | On réentraîne sur l'erreur mesurée, la dérive ne sert qu'au diagnostic |
+| [ADR 0003](docs/adr/0003-no-gitops-controller.md) | Pas d'ArgoCD ni de Flux : un seul cluster, et la promotion passe par un alias MLflow |
+| [ADR 0004](docs/adr/0004-no-onnx.md) | Le modèle LightGBM est servi tel quel, sans conversion ONNX |
+| [ADR 0005](docs/adr/0005-leak-free-features.md) | Seules les informations connues à la prise en charge deviennent des variables |
 
-```bash
-git clone https://github.com/birane-m/taxi-duration-mlops-loop.git
-cd taxi-duration-mlops-loop
-make install
-```
+## Installation et exploitation
 
-Cette commande crée `.venv` et y installe les versions exactes de `uv.lock`,
-outils de développement compris (pytest, ruff). Il n'est pas nécessaire
-d'activer le venv : les commandes du Makefile passent par `uv run`.
-
-Pour installer kind, kubectl et Helm dans `~/.local/bin`, avec vérification de
-leurs empreintes :
+**Prérequis.** Git, GNU Make et [uv](https://docs.astral.sh/uv/) pour la partie
+Python. Pour la plateforme complète : Docker, kind, kubectl et Helm, avec environ
+8 Go de mémoire libre. Les commandes sont prévues pour Linux.
 
 ```bash
-make tools
+make install   # crée .venv avec les versions exactes de uv.lock, outils de développement compris
+make tools     # installe kind, kubectl et Helm dans ~/.local/bin, empreintes vérifiées
+make lint test # vérifie l'installation
+make help      # liste toutes les commandes
 ```
 
-Docker n'est pas installé par ce script. La liste de toutes les commandes
-s'affiche avec :
+Inutile d'activer le venv : le Makefile passe par `uv run`. Docker n'est pas
+installé par `make tools`.
 
-```bash
-make help
-```
+**Données.** Les fichiers mensuels de la
+[TLC](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) sont
+téléchargés dans `data/raw/` au premier besoin, puis réutilisés
+([guide des données](data/README.md)).
 
-Pour vérifier l'installation :
-
-```bash
-make lint
-make test
-```
-
-## Données et exécution
-
-Source : [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page).
-Les sept fichiers mensuels (un Parquet par mois) sont téléchargés automatiquement
-dans `data/raw/` lors du premier besoin, puis réutilisés. Leur adresse, leur taille
-et leur empreinte sont consignées dans [data/manifest.json](data/manifest.json).
-
-### Sans cluster
-
-La boucle complète peut tourner sur la machine, le réentraînement étant alors fait
-dans le même processus :
+**Sans cluster**, la boucle complète tourne sur la machine et le réentraînement se
+fait dans le même processus :
 
 ```bash
 make data      # télécharge les mois 2020-01 à 2020-07
@@ -162,15 +180,13 @@ make train     # entraîne le champion v1 sur janvier et l'enregistre dans MLflo
 make replay    # rejoue février à juillet, réentraîne et promeut si nécessaire
 ```
 
-### Avec la plateforme locale
+**Avec la plateforme locale** :
 
 ```bash
 make up           # cluster kind, registre local, MLflow et Postgres, Prometheus et Grafana, image, déploiement
 make train        # champion v1 sur janvier, enregistré dans MLflow
 make replay-live  # rejoue février à juillet à travers le cluster ; les alertes lancent les Jobs
 ```
-
-Une fois la plateforme démarrée :
 
 | Interface | Adresse |
 | --- | --- |
@@ -179,142 +195,54 @@ Une fois la plateforme démarrée :
 | Prometheus | http://127.0.0.1:30090 |
 | MLflow | http://127.0.0.1:5000 |
 
-Exemple d'appel à l'API :
-
 ```bash
 curl -s -X POST http://127.0.0.1:30080/predict -H 'content-type: application/json' \
   -d '{"trips":[{"pickup_datetime":"2020-03-02T08:30:00","PULocationID":161,"DOLocationID":138}]}'
 # {"model_version":"1","predictions":[{"request_id":"...","duration_min":30.9}]}
 ```
 
-Pour tout arrêter :
+**Arrêter et nettoyer.** `make down` supprime le cluster et arrête MLflow, en
+gardant les volumes Docker de PostgreSQL et des artefacts. `make clean` supprime
+les données, modèles et résultats locaux (les README sont conservés), sans toucher
+au cluster ni à MLflow. En cas de problème au démarrage, voir
+[les procédures d'exploitation](docs/runbook.md#la-plateforme-ne-démarre-pas).
 
-```bash
-make down
+## Organisation du dépôt
+
+```text
+src/nyc_taxi/           données, variables, référence, modèle, registre, dérive, boucle de rejeu, ligne de commande
+src/nyc_taxi/api/       API FastAPI, métriques Prometheus, rechargement à chaud
+src/nyc_taxi/monitor/   évaluations, métriques du modèle, webhook qui lance les Jobs
+src/nyc_taxi/resources/ centres des 263 zones TLC
+tests/                  tests unitaires et d'intégration sur un échantillon figé
+infra/                  kind, Kustomize, valeurs Helm, tableau de bord Grafana, image MLflow
+scripts/                outils, registre local, adresses MLflow, test de fumée
+data/                   manifeste des fichiers sources (les fichiers eux-mêmes ne sont pas versionnés)
+reports/                résultats du dernier rejeu
+docs/                   cahier des charges, organisation, architecture, exploitation, objectifs, ADR
 ```
-
-**`make down` supprime le cluster et arrête MLflow**, mais conserve les volumes
-Docker de PostgreSQL et des artefacts. `make clean` supprime les données, modèles
-et résultats locaux, y compris `reports/` ; il ne touche ni au cluster ni à MLflow.
-En cas de problème au démarrage, voir [les procédures d'exploitation](docs/runbook.md#la-plateforme-ne-démarre-pas).
-
-Les fichiers Parquet, les modèles et les suivis MLflow locaux sont exclus de Git
-par `.gitignore`. Seul l'échantillon de test `tests/fixtures/sample.parquet` est
-versionné.
-
-## Principaux résultats
-
-Chaque mois est rejoué sur un échantillon de 300 000 courses (230 851 en avril,
-toutes les courses valides du mois). L'erreur de référence du champion v1, mesurée
-sur la fin de janvier, vaut **3,28 minutes**.
-
-| Mois | Modèle servi | MAE (min) | MAE de la référence | Part de variables en dérive | Action de la plateforme |
-| --- | --- | --- | --- | --- | --- |
-| 2020-02 | v1 | 3,13 | 3,82 | 0,00 | Aucune, modèle sain |
-| 2020-03 | v1 | 3,25 | 3,99 | 0,00 | Aucune, modèle sain |
-| **2020-04** | v1 | **4,51** | 5,18 | 0,67 | **Alerte, Job de réentraînement, v2 promue** (erreur sur les jours inédits : 4,49 → 3,09) |
-| 2020-05 | v2 | 3,32 | 5,74 | 0,83 | Rétablissement |
-| 2020-06 | v2 | 3,55 | 5,22 | 0,83 | Aucune (rapport de 1,1498, juste sous le seuil de 1,15) |
-| **2020-07** | v2 | **3,62** | 5,03 | 0,33 | **Alerte, Job de réentraînement, v3 promue** (erreur sur les jours inédits : 3,63 → 3,04) |
-
-MAE : erreur absolue moyenne, plus faible est meilleure.
-
-Sur les mois sains, le modèle se trompe en moyenne de **3,1 à 3,3 minutes**, soit
-environ **18 % de moins que la référence**. En avril, son erreur bondit de 38 %
-au-dessus de sa valeur de validation : l'alerte se déclenche, un challenger est
-entraîné dans Kubernetes et promu sans intervention. Après la promotion, l'écart
-avec la référence se creuse : en mai, l'erreur de la v2 est inférieure de 42 % à
-celle de la médiane par trajet, qui reste apprise sur janvier.
-
-### La dérive n'est pas un bon déclencheur ici
-
-La dérive des données reste élevée à partir d'avril, y compris en mai et juin alors
-que l'erreur est revenue à un niveau acceptable. Réentraîner sur la dérive aurait
-lancé des Jobs inutiles. Le déclencheur retenu est donc **la dégradation de
-l'erreur**, mesurable puisque les durées réelles sont disponibles ; la dérive reste
-calculée comme outil de diagnostic
-([ADR 0002](docs/adr/0002-retrain-trigger-on-mae-not-drift.md)).
-
-Le détail par mois est dans [reports/replay.md](reports/replay.md), avec un rapport
-Evidently par mois dans [reports/drift/](reports/drift/). Les décisions de promotion
-sont consignées dans [reports/promotions.jsonl](reports/promotions.jsonl).
-
-### Grafana pendant les rejeux
-
-![Tableau de bord Grafana](docs/grafana-mae-drift.png)
-
-Chaque bloc correspond à un rejeu. Quand la courbe verte (erreur du champion)
-franchit la ligne en pointillés (1,15 × erreur de référence), `ModelMaeDegraded`
-se déclenche. Après une promotion, la référence (en jaune) prend la valeur de
-l'erreur de validation du nouveau champion.
-
-## Choix de conception
-
-- **Pas de fuite d'information** : un test échoue si une colonne connue seulement
-  après la course devient une variable ([ADR 0005](docs/adr/0005-leak-free-features.md)).
-  La distance entre les centres des zones remplace la distance parcourue, au prix
-  d'un peu de précision.
-- **La référence est un contrat** : l'intégration continue entraîne le modèle sur un
-  échantillon figé et échoue s'il ne bat pas la médiane par trajet.
-- **Données traçables** : chaque fichier source est identifié par son empreinte, et
-  les dépendances sont verrouillées dans `uv.lock`.
-- **Volontairement écartés** : un contrôleur GitOps
-  ([ADR 0003](docs/adr/0003-no-gitops-controller.md)), l'export ONNX
-  ([ADR 0004](docs/adr/0004-no-onnx.md)) et un déploiement dans le cloud
-  ([ADR 0001](docs/adr/0001-local-first-platform.md)).
-
-## Intégration continue
-
-Le fichier `.github/workflows/ci.yml` enchaîne cinq étapes :
-
-| Étape | Rôle |
-| --- | --- |
-| `lint` | Vérifie le style et le formatage avec ruff |
-| `test` | Lance pytest et produit le rapport de couverture |
-| `model-gate` | Entraîne sur l'échantillon figé ; échoue si le modèle ne bat pas la référence |
-| `docker` | Construit l'image et la publie sur `ghcr.io/<propriétaire>/taxi-duration-mlops-loop` lors d'un push sur `main` |
-| `kind-smoke` | Déploie l'image sur un cluster kind jetable et appelle `/health`, `/predict` et `/metrics` |
-
-Une image dont le modèle ne bat pas la référence n'est jamais construite ni publiée.
-
-## Limites
-
-- Le seuil de 15 % est fixé à l'avance ; ce n'est pas un test statistique. Juin
-  reste sous ce seuil à 0,02 point près (rapport de 1,1498), ce qui montre sa
-  sensibilité.
-- La décision de réentraîner suppose que les durées réelles soient disponibles.
-  Avec des étiquettes très tardives, il faudrait une évaluation différée, hors
-  du périmètre.
-- La promotion compare le challenger au champion, pas à la référence : un
-  challenger moins bon que la médiane par trajet serait promu s'il bat le champion.
-- L'objectif de disponibilité de 99 % n'a pas d'alerte dédiée ; l'alerte existante
-  ne réagit qu'au-delà de 5 % d'erreurs ([objectifs de service](docs/slo.md)).
-- Les résultats proviennent d'un seul rejeu, sur un échantillon de chaque mois. Ils
-  illustrent le fonctionnement de la boucle ; ils ne mesurent pas sa variabilité.
-- L'intégration continue ne rejoue pas les six mois : le test de fumée vérifie que
-  l'image sert des prédictions, pas que la boucle converge.
-- La plateforme tourne sur un seul nœud local. Un passage dans le cloud demanderait
-  de vrais services réseau et un point d'entrée à la place des ports locaux.
-
-## Documentation
 
 | Document | Contenu |
 | --- | --- |
 | [Cahier des charges](docs/cahier_des_charges.md) | Objectifs, périmètre, règles et critères de réussite |
 | [Organisation](docs/organisation.md) | Rôle de chaque dossier et des fichiers produits |
 | [Architecture](docs/architecture.md) | Composants, flux et emplacement du code |
-| [Procédures d'exploitation](docs/runbook.md) | Que faire pour chaque alerte, retour à un modèle précédent, problèmes de démarrage |
+| [Procédures d'exploitation](docs/runbook.md) | Réaction à chaque alerte, retour à un modèle précédent, problèmes de démarrage |
 | [Objectifs de service](docs/slo.md) | Les quatre objectifs, leur mesure et leurs écarts connus |
-| [Décisions (ADR)](docs/adr/) | Les cinq décisions d'architecture et leurs conséquences |
 
-## État du projet
+## Limites et suites possibles
 
-La boucle est complète et a été rejouée de bout en bout : service du modèle,
-mesure de l'erreur, alerte, réentraînement dans Kubernetes et promotion automatique,
-deux fois sur la période. L'intégration continue couvre le style, les tests, la
-comparaison à la référence, la construction de l'image et un déploiement de contrôle.
+| Limite | Suite possible |
+| --- | --- |
+| Le seuil de 15 % est fixe, pas statistique ; juin passe à 0,02 point sous le seuil | Répéter le rejeu avec plusieurs graines pour mesurer la variabilité |
+| La promotion compare le challenger au champion, pas à la référence | Ajouter la comparaison à la référence dans `retrain` (`pipeline.py`) |
+| La disponibilité visée de 99 % n'a pas d'alerte dédiée ; l'alerte actuelle réagit au-delà de 5 % d'erreurs | Ajouter une règle sur le budget d'erreur ([objectifs de service](docs/slo.md)) |
+| Le réentraînement suppose des durées réelles disponibles rapidement | Évaluation différée pour des étiquettes tardives |
+| Un seul rejeu, sur un échantillon de chaque mois | Rejeux répétés et intervalles sur l'erreur |
+| La CI ne rejoue pas les six mois : elle vérifie le service, pas la convergence de la boucle | Rejeu court sur l'échantillon figé en CI |
+| Un seul nœud local | Services réseau réels et point d'entrée pour un passage dans le cloud |
 
-## Auteur et contact
+## Contact
 
-Papa Birane Mbengue, élève ingénieur en informatique à Sup Galilée.
-Contact : [papabirane.mbengue@outlook.com](mailto:papabirane.mbengue@outlook.com).
+**Papa Birane Mbengue**, élève ingénieur en informatique à Sup Galilée ·
+[papabirane.mbengue@outlook.com](mailto:papabirane.mbengue@outlook.com)
