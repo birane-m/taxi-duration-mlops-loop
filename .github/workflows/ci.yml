@@ -91,7 +91,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Compute lowercase GHCR image name
-        run: echo "GHCR_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "${GITHUB_ENV}"
+        run: echo "GHCR_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/api" >> "${GITHUB_ENV}"
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3

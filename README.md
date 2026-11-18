@@ -137,7 +137,7 @@ L'intégration continue (`.github/workflows/ci.yml`) enchaîne cinq étapes :
 | `lint` | Style et formatage avec ruff |
 | `test` | pytest avec rapport de couverture |
 | `model-gate` | Entraînement sur un échantillon figé ; échec si le modèle ne bat pas la référence |
-| `docker` | Construction de l'image, publiée sur `ghcr.io/<propriétaire>/taxi-duration-mlops-loop` lors d'un push sur `main` |
+| `docker` | Construction de l'image, publiée sur `ghcr.io/<propriétaire>/taxi-duration-mlops-loop/api` lors d'un push sur `main` |
 | `kind-smoke` | Déploiement sur un cluster kind jetable et appels à `/health`, `/predict` et `/metrics` |
 
 ## Décisions d'architecture
