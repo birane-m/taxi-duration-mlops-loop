@@ -76,7 +76,7 @@ flowchart LR
 | Observer | Le rejeu joint les durées réelles par `request_id` et envoie au moniteur l'erreur du modèle, celle de la référence et la dérive Evidently | La référence est la durée médiane par trajet et par heure |
 | Alerter | Prometheus déclenche `ModelMaeDegraded` si l'erreur dépasse 1,15 fois l'erreur de validation | Une alerte par mois rejoué |
 | Réentraîner | Alertmanager appelle le moniteur, qui crée un Job Kubernetes | Délai minimal entre deux Jobs et contrôle des Jobs actifs |
-| Décider | Le challenger apprend sur janvier et les 75 premiers pour cent des jours du mois dégradé, puis affronte le champion sur les jours restants | Promotion seulement si l'erreur baisse d'au moins 2 % |
+| Décider | Le challenger apprend sur janvier et les 75 premiers pour cent des jours du mois dégradé, puis affronte le champion sur les jours restants | Promotion seulement si l'erreur baisse d'au moins 2 % et si le challenger bat aussi la référence |
 
 Le détail des composants et de leur code est dans [l'architecture](docs/architecture.md).
 
@@ -125,7 +125,7 @@ Détail par mois : [reports/replay.md](reports/replay.md) · rapports Evidently 
 | --- | --- |
 | Aucune fuite d'information | Liste `FORBIDDEN` dans `features.py`, vérifiée par `tests/test_features.py` |
 | Une seule définition des variables | `build_features` sert à l'apprentissage, au rejeu et à l'API |
-| Le modèle doit battre la référence | Étape `model-gate` : sinon, aucune image n'est construite |
+| Le modèle doit battre la référence | Étape `model-gate` : sinon, aucune image n'est construite. À chaque réentraînement, le challenger doit aussi battre une référence apprise sur les mêmes données |
 | Données traçables | Adresse, taille et empreinte SHA-256 de chaque fichier dans [data/manifest.json](data/manifest.json) |
 | Environnement reproductible | Versions exactes dans `uv.lock`, partagées par la machine, la CI et l'image |
 | Retour arrière possible | Les versions MLflow ne changent jamais ; revenir en arrière revient à déplacer un alias ([procédure](docs/runbook.md#revenir-à-un-modèle-précédent)) |
@@ -235,7 +235,6 @@ docs/                   cahier des charges, organisation, architecture, exploita
 | Limite | Suite possible |
 | --- | --- |
 | Le seuil de 15 % est fixe, pas statistique ; juin passe à 0,02 point sous le seuil | Répéter le rejeu avec plusieurs graines pour mesurer la variabilité |
-| La promotion compare le challenger au champion, pas à la référence | Ajouter la comparaison à la référence dans `retrain` (`pipeline.py`) |
 | La disponibilité visée de 99 % n'a pas d'alerte dédiée ; l'alerte actuelle réagit au-delà de 5 % d'erreurs | Ajouter une règle sur le budget d'erreur ([objectifs de service](docs/slo.md)) |
 | Le réentraînement suppose des durées réelles disponibles rapidement | Évaluation différée pour des étiquettes tardives |
 | Un seul rejeu, sur un échantillon de chaque mois | Rejeux répétés et intervalles sur l'erreur |

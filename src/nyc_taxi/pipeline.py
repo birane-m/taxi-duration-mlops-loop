@@ -120,7 +120,11 @@ def train_champion(settings: Settings) -> dict[str, Any]:
 
 
 def retrain(month: str, settings: Settings, ref_df: pd.DataFrame | None = None) -> dict[str, Any]:
-    """Train a challenger on training month + early days of `month`; promote if it wins holdout."""
+    """Train a challenger on training month + early days of `month`; promote if it wins holdout.
+
+    The challenger must beat the champion by `promotion_margin` and also beat the median
+    baseline fitted on the same training rows, both on the unseen last days of `month`.
+    """
     if ref_df is None:
         ref_df = load_month(settings.train_month, settings.data_dir, settings.sample_rows)
     new = load_month(month, settings.data_dir, settings.sample_rows, settings.seed)
@@ -142,7 +146,11 @@ def retrain(month: str, settings: Settings, ref_df: pd.DataFrame | None = None) 
     y = holdout[TARGET].to_numpy()
     champion_mae = evaluate(y, predict(champion, holdout))["mae"]
     challenger_metrics = evaluate(y, predict(challenger, holdout))
-    promoted = challenger_metrics["mae"] < champion_mae * (1 - settings.promotion_margin)
+    # The baseline sees the same training rows as the challenger and the same unseen holdout.
+    baseline_mae = evaluate(y, MedianBaseline().fit(challenger_train).predict(holdout))["mae"]
+    beats_champion = challenger_metrics["mae"] < champion_mae * (1 - settings.promotion_margin)
+    beats_baseline = challenger_metrics["mae"] < baseline_mae
+    promoted = beats_champion and beats_baseline
 
     meta: dict[str, Any] = {
         "model_version": None,
@@ -150,6 +158,7 @@ def retrain(month: str, settings: Settings, ref_df: pd.DataFrame | None = None) 
         "trigger_month": month,
         "metrics": challenger_metrics,
         "champion_holdout_mae": champion_mae,
+        "baseline_holdout_mae": baseline_mae,
         "created_at": utc_now_iso(),
     }
     version = log_and_register(
@@ -164,6 +173,8 @@ def retrain(month: str, settings: Settings, ref_df: pd.DataFrame | None = None) 
         "challenger_version": version,
         "champion_mae": champion_mae,
         "challenger_mae": challenger_metrics["mae"],
+        "baseline_mae": baseline_mae,
+        "beats_baseline": beats_baseline,
         "promoted": promoted,
         "new_champion": version if promoted else champion_version,
     }
@@ -192,6 +203,7 @@ def wait_for_retrain(
                 "challenger_version": new_version,
                 "champion_mae": meta.get("champion_holdout_mae"),
                 "challenger_mae": meta.get("metrics", {}).get("mae"),
+                "baseline_mae": meta.get("baseline_holdout_mae"),
                 "promoted": promoted,
                 "new_champion": champion_now,
             }

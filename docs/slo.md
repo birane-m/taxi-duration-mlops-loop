@@ -10,7 +10,7 @@ l'objectif, l'écart est indiqué.
 | 1 | Disponibilité de `/predict` >= 99 % sur la durée du rejeu | Tableau de bord seulement (écart, voir plus bas) |
 | 2 | Latence p95 de `/predict` < 300 ms | Alerte `ApiHighLatencyP95` |
 | 3 | MAE du modèle <= 1,15 × MAE de référence | Alerte `ModelMaeDegraded` (lance le réentraînement) |
-| 4 | Le modèle bat la médiane de référence | Contrôle d'intégration continue `evaluate-ci` (job `model-gate`) |
+| 4 | Le modèle bat la médiane de référence | Contrôle d'intégration continue `evaluate-ci` (job `model-gate`) et règle de promotion |
 
 Les noms de métriques sont ceux exposés par `src/nyc_taxi/api/metrics.py` et
 `src/nyc_taxi/monitor/metrics.py`. Prometheus collecte les deux services par des
@@ -130,11 +130,16 @@ baseline_mae_latest - model_mae_latest
 Une valeur positive signifie que le modèle bat la référence sur le dernier mois
 rejoué. Aucune alerte ne couvre ce cas en fonctionnement.
 
-**Écart connu :** la promotion compare le challenger au champion sur les jours inédits
-(`PROMOTION_MARGIN`, 2 %). Elle ne vérifie pas la référence. Un modèle réentraîné qui
-perd contre la référence serait promu s'il bat le champion actuel. Pour fermer cet
-écart, il faudrait ajouter la comparaison à la référence dans `retrain`
-(`src/nyc_taxi/pipeline.py`).
+**Contrôle lors de la promotion (bloquant) :** `retrain` (`src/nyc_taxi/pipeline.py`)
+entraîne aussi une référence sur les mêmes courses que le challenger, puis évalue les
+deux sur les jours inédits. Le challenger n'est promu que s'il bat le champion de
+`PROMOTION_MARGIN` (2 %) **et** la référence. Sinon, il reçoit seulement l'alias
+`challenger`. L'erreur de la référence et le résultat de la comparaison sont enregistrés
+dans `promotions.jsonl` (`baseline_mae`, `beats_baseline`) et dans le `meta.json` du
+modèle (`baseline_holdout_mae`). Deux tests de `tests/test_pipeline.py` couvrent ce cas.
+
+Cette règle a été ajoutée après le rejeu de 2020 publié dans `reports/` : les deux
+promotions de ce rejeu ont été décidées par la seule comparaison au champion.
 
 ---
 

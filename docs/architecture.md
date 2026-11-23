@@ -35,7 +35,8 @@ Lecture de la boucle :
    Alertmanager envoie l'alerte active au webhook du moniteur.
 5. Le moniteur crée un Job de réentraînement, avec un délai minimal entre deux Jobs
    et un contrôle des Jobs déjà actifs. Le Job entraîne un challenger, le compare au
-   champion sur des jours inédits et déplace l'alias `champion` s'il gagne d'au moins 2 %.
+   champion sur des jours inédits et déplace l'alias `champion` s'il gagne d'au moins 2 % et
+   bat aussi la médiane de référence.
 6. L'API consulte l'alias toutes les `MODEL_POLL_SECONDS` secondes et remplace le
    modèle en mémoire.
 

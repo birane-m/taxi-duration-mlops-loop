@@ -85,7 +85,7 @@ Un test vérifie qu'aucune n'apparaît parmi les variables du modèle. La même 
 | Contrôle mensuel | Erreur du modèle sur le mois rejoué, comparée à 1,15 × l'erreur de référence |
 | Apprentissage du challenger | Janvier et les 75 premiers pour cent des jours du mois dégradé |
 | Comparaison | Champion et challenger évalués sur les jours restants du mois, vus par aucun des deux |
-| Promotion | Le challenger devient champion s'il réduit l'erreur d'au moins 2 % |
+| Promotion | Le challenger devient champion s'il réduit l'erreur d'au moins 2 % et s'il bat la référence apprise sur les mêmes courses |
 | Contrôle en intégration continue | Le modèle doit battre la référence sur les 20 % les plus récents de l'échantillon figé |
 
 Les modèles ne sont jamais modifiés dans le registre. Une promotion ou un retour en
@@ -108,7 +108,6 @@ Les objectifs de service de l'API et du modèle, avec leurs écarts connus, sont
 ## 8. Limites assumées
 
 - Le seuil de dégradation est fixe ; il ne repose pas sur un test statistique.
-- La promotion ne vérifie pas que le challenger bat encore la référence.
 - La disponibilité visée de 99 % n'a pas d'alerte dédiée.
 - Les résultats proviennent d'un seul rejeu sur des échantillons mensuels.
 - La plateforme tourne sur un seul nœud ; elle n'est pas conçue pour le cloud en l'état.
@@ -117,7 +116,6 @@ Les objectifs de service de l'API et du modèle, avec leurs écarts connus, sont
 
 | Piste | Intérêt | Point de départ |
 | --- | --- | --- |
-| Vérifier la référence lors de la promotion | Fermer l'écart connu de l'objectif 4 | `retrain()` dans `src/nyc_taxi/pipeline.py` |
 | Alerte sur le budget d'erreur de disponibilité | Fermer l'écart connu de l'objectif 1 | `infra/k8s/components/monitoring/monitoring.yaml` |
 | Répéter le rejeu avec plusieurs graines | Mesurer la variabilité des résultats | `SAMPLE_ROWS` et `seed` dans `config.py` |
 | Évaluation différée | Gérer des étiquettes qui arrivent tard | ADR 0002 |

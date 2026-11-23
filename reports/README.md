@@ -27,4 +27,9 @@ Dans `promotions.jsonl`, `champion_mae` et `challenger_mae` sont mesurées sur l
 jours du mois dégradé qu'aucun des deux modèles n'a vus. Elles ne sont donc pas
 directement comparables à la colonne `MAE` de `replay.md`, calculée sur le mois entier.
 
+Les réentraînements plus récents ajoutent `baseline_mae`, l'erreur sur ces mêmes jours
+d'une médiane apprise sur les mêmes courses que le challenger, et `beats_baseline`. Les
+deux lignes actuelles, issues du rejeu de 2020, sont antérieures à cette règle et ne
+contiennent pas ces champs.
+
 `make clean` supprime ces résultats, en gardant ce README. Un nouveau rejeu les régénère.

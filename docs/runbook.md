@@ -80,7 +80,7 @@ Interpréter le résultat :
 | Observation | Signification | Action |
 | --- | --- | --- |
 | Job `Complete`, alias `champion` déplacé vers une nouvelle version | Le challenger a gagné sur les jours inédits avec la marge `PROMOTION_MARGIN` (2 %) | Vérifier que l'API la sert (ci-dessous). Attendu pour mars-avril 2020. |
-| Job `Complete`, alias `challenger` déplacé, `champion` inchangé | Le challenger n'a pas battu le champion de 2 % | Le champion reste. Examiner les variables et la dérive, ou réentraîner à la main sur un autre mois. |
+| Job `Complete`, alias `challenger` déplacé, `champion` inchangé | Le challenger n'a pas battu le champion de 2 %, ou il a perdu contre la référence (`beats_baseline: false` dans `promotions.jsonl` ou `baseline_holdout_mae` dans le `meta.json`) | Le champion reste. Examiner les variables et la dérive, ou réentraîner à la main sur un autre mois. |
 | Job `Failed` | En général : téléchargement CloudFront bloqué, MLflow injoignable (adresse périmée) ou mois inadapté | `kubectl logs job/<name>`. Adresse périmée : voir [La plateforme ne démarre pas](#la-plateforme-ne-démarre-pas). |
 | Aucun Job créé | Délai minimal, Job actif, ou aucune évaluation encore reçue | Revérifier les métriques du moniteur et la liste des Jobs. Attendre `RETRAIN_COOLDOWN_SECONDS`. |
 

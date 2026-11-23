@@ -83,6 +83,38 @@ def test_retrain_without_win_only_moves_challenger(settings, fake_months):
     assert get_alias_version("challenger", strict.tracking_uri) == record["challenger_version"]
 
 
+def test_retrain_records_baseline_on_promotion(settings, fake_months):
+    pipeline.train_champion(settings)
+    record = pipeline.retrain("2020-03", settings)  # shifted month: the challenger wins
+    assert record["promoted"] is True
+    assert record["beats_baseline"] is True
+    assert record["challenger_mae"] < record["baseline_mae"]
+
+
+class _PerfectBaseline:
+    """Baseline that predicts the true durations: no challenger can beat it."""
+
+    def fit(self, df):
+        return self
+
+    def predict(self, df):
+        return df["duration_min"].to_numpy()
+
+
+def test_retrain_does_not_promote_a_challenger_that_loses_to_baseline(
+    settings, fake_months, monkeypatch
+):
+    pipeline.train_champion(settings)
+    monkeypatch.setattr(pipeline, "MedianBaseline", _PerfectBaseline)
+    record = pipeline.retrain("2020-03", settings)
+    assert record["challenger_mae"] < record["champion_mae"] * (1 - settings.promotion_margin)
+    assert record["baseline_mae"] == 0.0
+    assert record["beats_baseline"] is False
+    assert record["promoted"] is False
+    assert get_alias_version("champion", settings.tracking_uri) == "1"
+    assert get_alias_version("challenger", settings.tracking_uri) == record["challenger_version"]
+
+
 def test_evaluate_ci_passes_on_fixture(tmp_path, settings):
     gate_settings = replace(settings, models_dir=str(tmp_path / "ci_models"))
     assert pipeline.evaluate_ci(FIXTURE, gate_settings) == 0
