@@ -108,7 +108,6 @@ Les objectifs de service de l'API et du modèle, avec leurs écarts connus, sont
 ## 8. Limites assumées
 
 - Le seuil de dégradation est fixe ; il ne repose pas sur un test statistique.
-- La disponibilité visée de 99 % n'a pas d'alerte dédiée.
 - Les résultats proviennent d'un seul rejeu sur des échantillons mensuels.
 - La plateforme tourne sur un seul nœud ; elle n'est pas conçue pour le cloud en l'état.
 
@@ -116,6 +115,5 @@ Les objectifs de service de l'API et du modèle, avec leurs écarts connus, sont
 
 | Piste | Intérêt | Point de départ |
 | --- | --- | --- |
-| Alerte sur le budget d'erreur de disponibilité | Fermer l'écart connu de l'objectif 1 | `infra/k8s/components/monitoring/monitoring.yaml` |
 | Répéter le rejeu avec plusieurs graines | Mesurer la variabilité des résultats | `SAMPLE_ROWS` et `seed` dans `config.py` |
 | Évaluation différée | Gérer des étiquettes qui arrivent tard | ADR 0002 |

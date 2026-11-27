@@ -7,7 +7,7 @@ l'objectif, l'écart est indiqué.
 
 | N° | Objectif | Contrôlé par |
 | --- | --- | --- |
-| 1 | Disponibilité de `/predict` >= 99 % sur la durée du rejeu | Tableau de bord seulement (écart, voir plus bas) |
+| 1 | Disponibilité de `/predict` >= 99 % sur la durée du rejeu | Alerte `ApiPredictAvailabilityBelowSlo` |
 | 2 | Latence p95 de `/predict` < 300 ms | Alerte `ApiHighLatencyP95` |
 | 3 | MAE du modèle <= 1,15 × MAE de référence | Alerte `ModelMaeDegraded` (lance le réentraînement) |
 | 4 | Le modèle bat la médiane de référence | Contrôle d'intégration continue `evaluate-ci` (job `model-gate`) et règle de promotion |
@@ -40,12 +40,25 @@ sum(increase(http_requests_total{job="api", endpoint="/predict", status!~"5.."}[
 sum(increase(http_requests_total{job="api", endpoint="/predict"}[$window]))
 ```
 
-**Contrôle :** l'objectif de 99 % n'a pas d'alerte dédiée. `ApiHighErrorRate` se
-déclenche lorsque plus de 5 % de toutes les requêtes `job="api"` renvoient une 5xx
-pendant 2 minutes. C'est un seuil de 95 % : un taux d'erreur continu de 2 % passe
-donc inaperçu. Pour fermer cet écart, il faudrait ajouter une règle `1 - sli > 0.01`
-sur la période, ou ramener `ApiHighErrorRate` à 1 %. Aucune des deux n'existe
-aujourd'hui dans le dépôt.
+**Contrôle :** `ApiPredictAvailabilityBelowSlo` (avertissement) se déclenche lorsque
+plus de 1 % des requêtes `/predict` de la dernière heure renvoient une 5xx, pendant
+5 minutes :
+
+```promql
+sum(increase(http_requests_total{job="api",endpoint="/predict",status=~"5.."}[1h]))
+  / sum(increase(http_requests_total{job="api",endpoint="/predict"}[1h])) > 0.01
+```
+
+La fenêtre d'une heure couvre un rejeu complet. Elle ne correspond pas exactement à
+la durée de chaque rejeu : un rejeu plus long est évalué sur sa dernière heure.
+
+`ApiHighErrorRate` reste en place pour les pannes franches : plus de 5 % d'erreurs sur
+toutes les routes pendant 2 minutes, en gravité critique.
+
+La règle est vérifiée par `promtool check rules`, et par une simulation
+(`promtool test rules`) : 2 % d'erreurs la déclenchent, 0,5 % ne la déclenche pas.
+`tests/test_alerts.py` vérifie le seuil, la route et le fait que seule
+`ModelMaeDegraded` lance un réentraînement.
 
 **Où regarder :** panneau Grafana « API error rate (5m) » (une vue sur 5 minutes,
 pas sur la période de l'objectif).

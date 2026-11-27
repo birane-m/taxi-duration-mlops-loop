@@ -235,7 +235,6 @@ docs/                   cahier des charges, organisation, architecture, exploita
 | Limite | Suite possible |
 | --- | --- |
 | Le seuil de 15 % est fixe, pas statistique ; juin passe à 0,02 point sous le seuil | Répéter le rejeu avec plusieurs graines pour mesurer la variabilité |
-| La disponibilité visée de 99 % n'a pas d'alerte dédiée ; l'alerte actuelle réagit au-delà de 5 % d'erreurs | Ajouter une règle sur le budget d'erreur ([objectifs de service](docs/slo.md)) |
 | Le réentraînement suppose des durées réelles disponibles rapidement | Évaluation différée pour des étiquettes tardives |
 | Un seul rejeu, sur un échantillon de chaque mois | Rejeux répétés et intervalles sur l'erreur |
 | La CI ne rejoue pas les six mois : elle vérifie le service, pas la convergence de la boucle | Rejeu court sur l'échantillon figé en CI |

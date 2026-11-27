@@ -108,6 +108,39 @@ avant le prochain rejeu.
 
 ---
 
+## ApiPredictAvailabilityBelowSlo
+
+**Gravité :** avertissement. **Se déclenche quand :** plus de 1 % des requêtes `/predict`
+de la dernière heure renvoient une 5xx, pendant 5 minutes. C'est l'objectif de
+disponibilité de 99 % ([slo.md](slo.md)). Cette alerte ne lance aucun réentraînement.
+
+**Signification :** le budget d'erreur du rejeu est consommé, même si le taux d'erreur
+reste trop faible pour `ApiHighErrorRate` (5 %). Un taux continu de 2 % suffit.
+
+### Vérifier
+
+```bash
+# Part de 5xx sur /predict pendant la dernière heure
+curl -sG http://127.0.0.1:30090/api/v1/query --data-urlencode \
+  'query=sum(increase(http_requests_total{job="api",endpoint="/predict",status=~"5.."}[1h])) / sum(increase(http_requests_total{job="api",endpoint="/predict"}[1h]))'
+kubectl --context kind-nyc-taxi -n nyc-taxi logs deploy/api --tail=200 | grep -i error
+kubectl --context kind-nyc-taxi -n nyc-taxi get pods -l app.kubernetes.io/name=api -o wide
+```
+
+- **Grafana :** « API error rate (5m) » pour repérer le moment où les erreurs ont commencé.
+- Vérifier si les erreurs touchent une seule réplique (un pod sans modèle chargé renvoie
+  503) ou les deux.
+
+### Corriger
+
+1. Appliquer d'abord les causes et corrections de [ApiHighErrorRate](#apihigherrorrate) :
+   ce sont les mêmes, à une intensité plus faible.
+2. Si une seule réplique échoue, la redémarrer :
+   `kubectl --context kind-nyc-taxi -n nyc-taxi delete pod <pod>`.
+3. L'alerte disparaît d'elle-même lorsque la dernière heure repasse sous 1 % d'erreurs.
+
+---
+
 ## ApiHighErrorRate
 
 **Gravité :** critique. **Se déclenche quand :** plus de 5 % des requêtes `job="api"`
